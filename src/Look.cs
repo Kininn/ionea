@@ -295,12 +295,17 @@ public static class Anim
     // here, so they can all be paused while the launcher can't be seen. A running one makes WPF redraw the
     // whole window every frame, which kept the GPU busy (fans on) with the launcher behind other windows.
     // Under Reduce effects they stand still too (at their Rest frame), except the Busy ones (the spinner).
+    const int AmbientFps = 60;
     sealed record LoopRef(WeakReference<AnimationClock> Clock, TimeSpan? Rest, bool Busy);
     static readonly List<LoopRef> loops = new();
     static bool loopsPaused;
 
     public static void Loop(IAnimatable o, DependencyProperty p, AnimationTimeline a, TimeSpan? rest = null, bool busy = false)
     {
+        // Ambient loops (glows, running lights, pulses, the spinner) are drawn at most 60 times a second: left
+        // alone, WPF redraws at the monitor's rate (165 Hz on a fast monitor), which on a still screen cost about twice the
+        // CPU for no visible gain. Moves and fades (To, FromTo) keep the full rate.
+        if (Timeline.GetDesiredFrameRate(a) == null) Timeline.SetDesiredFrameRate(a, AmbientFps);
         var clock = a.CreateClock();
         o.ApplyAnimationClock(p, clock);   // same SnapshotAndReplace as BeginAnimation; BeginAnimation(p, null) still stops it
         if (loops.Count > 256) loops.RemoveAll(w => !w.Clock.TryGetTarget(out _));
@@ -436,6 +441,33 @@ public static class Anim
 
 public static class Art
 {
+    // A soft shadow for a box, drawn by a twin behind it rather than by an Effect on the box itself. An
+    // Effect on the box re-blurs the whole box every frame anything inside it moves (a focused row's running
+    // light moves every frame), and when the box scales open. The twin holds nothing, so with BitmapCache its
+    // blur is made once per size and the cached picture is only moved and scaled. It follows the box's size,
+    // place, transform, opacity and visibility. Add it to the box's panel just before the box.
+    public static Border ShadowFor(Border box, System.Windows.Media.Effects.DropShadowEffect fx)
+    {
+        fx.Freeze();
+        var sh = new Border { IsHitTestVisible = false, Effect = fx, CacheMode = new BitmapCache() };
+        void Bind(DependencyProperty to, object from, string path) =>
+            System.Windows.Data.BindingOperations.SetBinding(sh, to, new System.Windows.Data.Binding(path) { Source = from });
+        Bind(FrameworkElement.WidthProperty, box, nameof(FrameworkElement.ActualWidth));
+        Bind(FrameworkElement.HeightProperty, box, nameof(FrameworkElement.ActualHeight));
+        Bind(FrameworkElement.HorizontalAlignmentProperty, box, nameof(FrameworkElement.HorizontalAlignment));
+        Bind(FrameworkElement.VerticalAlignmentProperty, box, nameof(FrameworkElement.VerticalAlignment));
+        Bind(FrameworkElement.MarginProperty, box, nameof(FrameworkElement.Margin));
+        Bind(UIElement.RenderTransformProperty, box, nameof(UIElement.RenderTransform));
+        Bind(UIElement.RenderTransformOriginProperty, box, nameof(UIElement.RenderTransformOrigin));
+        Bind(UIElement.OpacityProperty, box, nameof(UIElement.Opacity));
+        Bind(UIElement.VisibilityProperty, box, nameof(UIElement.Visibility));
+        Bind(Border.CornerRadiusProperty, box, nameof(Border.CornerRadius));
+        Bind(Border.BackgroundProperty, box, nameof(Border.Background));
+        Bind(Canvas.LeftProperty, box, "(Canvas.Left)");
+        Bind(Canvas.TopProperty, box, "(Canvas.Top)");
+        return sh;
+    }
+
     static Palette P => Palette.I;
 
     // Icon shape (Settings > Look and layout > Icon shape, per profile): "round" (the v8 look: tiles with
@@ -801,17 +833,28 @@ public static class Art
         foreach (var (frac, w, ink, a) in layers)
         {
             double dash = frac * len;
-            var p = new System.Windows.Shapes.Path
-            {
-                Data = path, Stroke = ink, Opacity = a / 255.0, StrokeThickness = w,
-                StrokeDashArray = new DoubleCollection { dash / w, (len - dash) / w },
-                StrokeDashCap = PenLineCap.Round, IsHitTestVisible = false,
-            };
+            // The offset is animated on the pen's DashStyle, not on a Shape's StrokeDashOffset: a Shape redrew
+            // itself and built a new pen on the UI thread every frame (about 15 % of a core and 30 MB/s of
+            // garbage on a still home screen). An animated DashStyle is passed to the compositor as it is,
+            // so a frame of the running light costs the UI thread nothing.
+            var style = new DashStyle(new[] { dash / w, (len - dash) / w }, 0);
+            var pen = new Pen(ink, w) { DashStyle = style, DashCap = PenLineCap.Round };
+            var p = new RunnerLine(path, pen) { Opacity = a / 255.0, IsHitTestVisible = false };
             // Dash offset is in stroke widths; the head sits at (dash - offset), so lowering it moves clockwise.
-            Anim.Loop(p, Shape.StrokeDashOffsetProperty, new DoubleAnimation(dash / w, (dash - len) / w, TimeSpan.FromMilliseconds(lapMs))
+            Anim.Loop(style, DashStyle.OffsetProperty, new DoubleAnimation(dash / w, (dash - len) / w, TimeSpan.FromMilliseconds(lapMs))
                 { RepeatBehavior = RepeatBehavior.Forever }, TimeSpan.Zero);
             parent.Children.Add(Anim.Effect(p));
         }
+    }
+
+    // One layer of a running light: draws its path once with a pen whose dash offset is animated.
+    sealed class RunnerLine : FrameworkElement
+    {
+        readonly Geometry path;
+        public readonly Pen Pen;
+        public RunnerLine(Geometry path, Pen pen) { this.path = path; Pen = pen; }
+        protected override void OnRender(DrawingContext dc) => dc.DrawGeometry(null, Pen, path);
+        public void Stop() => Pen.DashStyle.BeginAnimation(DashStyle.OffsetProperty, null);
     }
 
     // The running light on any focused rounded box (menu rows, the Settings rail, the hold menu, buttons):
@@ -870,7 +913,7 @@ public static class Art
 
     static void StopRunner(Canvas host)
     {
-        foreach (var s in host.Children.OfType<Shape>()) s.BeginAnimation(Shape.StrokeDashOffsetProperty, null);
+        foreach (var s in host.Children.OfType<RunnerLine>()) s.Stop();
         host.Children.Clear();
     }
 

@@ -2,6 +2,12 @@
 
 Newest first. Settings > About and updates shows this file from the update source.
 
+## Not released yet
+- Ionea uses much less of the computer while it sits on a screen: about a quarter of the processor time it used before on the Home screen, and about a fifth with Settings open. The running light around the selected item no longer rebuilds itself on every frame, and the glows, running lights and pulses are drawn at most 60 times a second instead of at the monitor's full rate (moves and fades keep the full rate).
+- Scrolling the Home row makes far less garbage for the memory clean-up to sweep, so fast scrolling stutters less.
+- The shadows under cards, menus and lists are no longer recomputed whenever something inside them changes.
+- With no controller connected, Ionea checks for one 10 times a second instead of 67.
+
 ## 1.0.8 (2026-11-24)
 - Wired controllers for Switch by other makers (PDP, HORI, PowerA and others) now have their buttons in the right places. In Ionea's menus, A selects and B goes back on any controller with Nintendo's letters, as on a Switch.
 - A game started with the controller now gets the controller's buttons in Eden, Lichii, Azahar and melonDS, even when Settings > Controls is set up for the keyboard. A controller that isn't an Xbox pad is bound by its own buttons and sticks instead of an Xbox pad's.

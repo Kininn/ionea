@@ -266,6 +266,33 @@ public sealed class TestScript
                     Log.Write($"SCRIPT mem {arg}: {managed} MB managed, {pr.PrivateMemorySize64 >> 20} MB private, {pr.WorkingSet64 >> 20} MB working set, home tiles {w.Home?.Count}, covers read {HomeScreen.CoverReads}, cached {HomeScreen.CoverCached}");
                     break;
                 }
+                case "perf":   // perf start | perf stop <note>: frame gaps on the UI thread, CPU, allocations and GCs in between (perf-feel)
+                    if (arg == "start") PerfProbe.Start(); else Log.Write("SCRIPT perf " + (arg.StartsWith("stop") ? arg[4..].Trim() : arg) + ": " + PerfProbe.Stop());
+                    break;
+                case "idleperf":   // idleperf <ms> <note>: CPU, allocations and GCs while nothing happens, without watching frames (that would force them)
+                {
+                    var q = arg.Split(' ', 2);
+                    int ms = int.Parse(q[0]);
+                    var snap = PerfProbe.Snap();
+                    Ui.After(ms, () => Log.Write($"SCRIPT idle {(q.Length > 1 ? q[1] : "")}: {PerfProbe.Since(snap)}"));
+                    next = ms + 100;
+                    break;
+                }
+                case "keyrate":   // keyrate <act> <n> <ms>: n presses, one every ms (as a held direction repeats)
+                {
+                    var q = arg.Split(' ');
+                    var act = Enum.Parse<Act>(q[0], true);
+                    int n = int.Parse(q[1]), gap = int.Parse(q[2]);
+                    for (int i = 0; i < n; i++) Ui.After(1 + i * gap, () =>
+                    {
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        w.Dispatch(act);
+                        w.UpdateLayout();   // the layout the press caused, counted with it
+                        PerfProbe.Press((System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                    });
+                    next = n * gap + 200;
+                    break;
+                }
                 case "select": w.Home.Rebuild(w.Lib.Data.Games.First(g => g.Name == arg).Id); next = 400; break;
                 case "folderfill":   // folderfill <folder>|<n>: the first n games on home (A to Z) go into that folder
                 {
@@ -1439,3 +1466,93 @@ public sealed class ListTestCard : MenuCard
         AddRow("Close", activate: () => Close());
     }
 }
+
+// Tests only (perf-feel): how smoothly the UI thread hands frames to WPF while something moves, and what it costs.
+// Frames are timed from CompositionTarget.Rendering, which forces a frame every refresh while watched, so the
+// numbers show stalls on the UI thread (a gap longer than ~1.5 refreshes is a dropped frame), not GPU time.
+public static class PerfProbe
+{
+    public readonly record struct Mark(TimeSpan Cpu, long Alloc, int G0, int G1, int G2, long Ticks, Dictionary<int, TimeSpan> Threads);
+    [DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
+    static int uiThread;
+    static Dictionary<int, TimeSpan> ThreadTimes(System.Diagnostics.Process p)
+    {
+        var d = new Dictionary<int, TimeSpan>();
+        foreach (System.Diagnostics.ProcessThread t in p.Threads) try { d[t.Id] = t.TotalProcessorTime; } catch { }
+        return d;
+    }
+    static readonly List<double> gaps = new(4096), presses = new();
+    public static void Press(double ms) { if (on) presses.Add(ms); }
+    static long last;
+    static Mark from;
+    static bool on;
+
+    public static Mark Snap()
+    {
+        if (uiThread == 0 && System.Windows.Application.Current?.Dispatcher.CheckAccess() == true) uiThread = GetCurrentThreadId();
+        using var p = System.Diagnostics.Process.GetCurrentProcess();
+        return new Mark(p.TotalProcessorTime, GC.GetTotalAllocatedBytes(), GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), System.Diagnostics.Stopwatch.GetTimestamp(), ThreadTimes(p));
+    }
+
+    public static string Since(Mark m)
+    {
+        var n = Snap();
+        double wall = (n.Ticks - m.Ticks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        double cpu = (n.Cpu - m.Cpu).TotalMilliseconds;
+        var per = n.Threads.Select(kv => (kv.Key, Ms: (kv.Value - (m.Threads.TryGetValue(kv.Key, out var o) ? o : TimeSpan.Zero)).TotalMilliseconds))
+            .Where(x => x.Ms >= 1).OrderByDescending(x => x.Ms).Take(4)
+            .Select(x => string.Create(CultureInfo.InvariantCulture, $"{(x.Key == uiThread ? "ui" : "t" + x.Key)} {x.Ms:0}"));
+        using var p = System.Diagnostics.Process.GetCurrentProcess();
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{wall:0} ms, cpu {cpu:0} ms ({cpu / wall * 100:0.0} % of one core; {string.Join(", ", per)}), alloc {(n.Alloc - m.Alloc) / 1048576.0:0.0} MB, gc {n.G0 - m.G0}/{n.G1 - m.G1}/{n.G2 - m.G2}, ws {p.WorkingSet64 >> 20} MB, threads {p.Threads.Count}");
+    }
+
+    public static void Start()
+    {
+        if (on) Stop();
+        gaps.Clear(); presses.Clear(); last = 0; GcReasons.I.Take(); from = Snap(); on = true;
+        CompositionTarget.Rendering += Tick;
+    }
+
+    static void Tick(object s, EventArgs e)
+    {
+        long t = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (last != 0) gaps.Add((t - last) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        last = t;
+    }
+
+    public static string Stop()
+    {
+        if (!on) return "not started";
+        CompositionTarget.Rendering -= Tick; on = false;
+        string cost = Since(from) + "; gc why: " + GcReasons.I.Take();
+        if (gaps.Count == 0) return "no frames; " + cost;
+        var g = gaps.OrderBy(x => x).ToList();
+        double P(double q) => g[Math.Min(g.Count - 1, (int)(q * g.Count))];
+        double frame = P(0.5);
+        int dropped = g.Count(x => x > frame * 1.5), bad = g.Count(x => x > 50);
+        string press = presses.Count == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $"presses {presses.Count}: mean {presses.Average():0.0} ms, worst {presses.Max():0.0}; ");
+        return press + string.Create(CultureInfo.InvariantCulture,
+            $"frames {g.Count + 1}, median {frame:0.0} ms, p95 {P(0.95):0.0}, p99 {P(0.99):0.0}, worst {g[^1]:0.0}, dropped {dropped}, over 50 ms {bad}; {cost}");
+    }
+}
+
+// Tests only: why each GC ran (the runtime's GCStart reason), for PerfProbe.
+sealed class GcReasons : System.Diagnostics.Tracing.EventListener
+{
+    public static readonly GcReasons I = new();
+    public readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Seen = new();
+    protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource source)
+    {
+        if (source.Name == "Microsoft-Windows-DotNETRuntime") EnableEvents(source, System.Diagnostics.Tracing.EventLevel.Informational, (System.Diagnostics.Tracing.EventKeywords)1);
+    }
+    protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs e)
+    {
+        if (e.EventName == null || !e.EventName.StartsWith("GCStart")) return;
+        int i = e.PayloadNames?.IndexOf("Reason") ?? -1, d = e.PayloadNames?.IndexOf("Depth") ?? -1;
+        string why = i < 0 ? "?" : Convert.ToInt32(e.Payload[i]) switch { 0 => "alloc", 1 => "induced", 2 => "lowmem", 4 => "loh", 5 => "soh-full", 6 => "loh-full", 7 => "induced-soft", var x => "r" + x };
+        Seen.AddOrUpdate($"g{(d < 0 ? "?" : e.Payload[d])} {why}", 1, (_, n) => n + 1);
+    }
+    public string Take() { var r = string.Join(", ", Seen.OrderBy(k => k.Key).Select(k => $"{k.Key} x{k.Value}")); Seen.Clear(); return r; }
+}
+

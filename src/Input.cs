@@ -100,7 +100,8 @@ public sealed class InputHub
         long now = clock.ElapsedMilliseconds;
         bool on = Enabled();
         bool front = on && CanRead() && now >= hushUntil;
-        var hids = Hid.List.Where(p => !p.Broken && p.Packet > 0).Take(4).ToList();
+        hids.Clear();
+        foreach (var p in Hid.List) if (!p.Broken && p.Packet > 0 && hids.Count < 4) hids.Add(p);
         bool anyX = false;
         for (int i = 0; i < Slots; i++)
         {
@@ -160,7 +161,15 @@ public sealed class InputHub
             else if (dir != 0 && now >= repeatAt[i]) { Raise((Act)(dir - 1)); repeatAt[i] = now + RepeatRate(repeatN[i]++); }
         }
         primed = true;
+        // With no pad at all there is nothing to read but a pad being plugged in (empty slots are asked once a
+        // second anyway), so the poll slows to 100 ms instead of waking the launcher 67 times a second.
+        bool any = false;
+        foreach (bool c in connected) any |= c;
+        var want = TimeSpan.FromMilliseconds(any || hids.Count > 0 ? FastMs : IdleMs);
+        if (timer.Interval != want) timer.Interval = want;
     }
+    const int FastMs = 15, IdleMs = 100;
+    readonly List<HidPads.Pad> hids = new(4);
 
     // Is this HID pad its own, or an Xbox pad as well (Steam, a pad tool)? Decided on the first press while an
     // Xbox pad is plugged in: the same buttons on the Xbox pad within a few polls mean the same pad.

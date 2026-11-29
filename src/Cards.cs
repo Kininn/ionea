@@ -36,8 +36,8 @@ public abstract class Card : IScreen
             Width = width, Background = P.Card, CornerRadius = new CornerRadius(30), Padding = new Thickness(56, 46, 56, 44),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             RenderTransform = s, RenderTransformOrigin = new Point(0.5, 0.5),
-            Effect = new DropShadowEffect { BlurRadius = 60, ShadowDepth = 12, Direction = 270, Opacity = 0.16, Color = Colors.Black },
         };
+        Root.Children.Add(Art.ShadowFor(Box, new DropShadowEffect { BlurRadius = 60, ShadowDepth = 12, Direction = 270, Opacity = 0.16, Color = Colors.Black }));
         // A card taller than the screen scrolls (MenuCard keeps the focused row in view).
         // Room round the rows so a focused row's running light isn't cut off at the scroller's edge.
         var scroll = new ScrollViewer
@@ -950,9 +950,9 @@ public class MenuCard : Card
             {
                 Background = P.Card, CornerRadius = new CornerRadius(22), Padding = new Thickness(10), BorderThickness = new Thickness(1.5), BorderBrush = P.Line,
                 MinWidth = 380, RenderTransform = listBump,
-                Effect = new DropShadowEffect { BlurRadius = 40, ShadowDepth = 8, Direction = 270, Opacity = 0.2, Color = Colors.Black },
                 Child = new StackPanel { Children = { listRows, listMore } },
             };
+            listLayer.Children.Add(Art.ShadowFor(listBox, new DropShadowEffect { BlurRadius = 40, ShadowDepth = 8, Direction = 270, Opacity = 0.2, Color = Colors.Black }));
             listLayer.Children.Add(listBox);
             Root.Children.Add(listLayer);
         }

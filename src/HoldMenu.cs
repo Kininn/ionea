@@ -98,9 +98,9 @@ public sealed class HoldMenu : IScreen
             Child = list,
             RenderTransform = new TransformGroup { Children = { paneS, paneT } },
             RenderTransformOrigin = new Point(right ? 0 : 1, Math.Clamp((tile.Top + tile.Height / 2 - y) / paneH, 0, 1)),
-            Effect = new DropShadowEffect { BlurRadius = 60, ShadowDepth = 12, Direction = 270, Opacity = 0.25, Color = Colors.Black },
         };
         Canvas.SetLeft(pane, x); Canvas.SetTop(pane, y);
+        c.Children.Add(Art.ShadowFor(pane, new DropShadowEffect { BlurRadius = 60, ShadowDepth = 12, Direction = 270, Opacity = 0.25, Color = Colors.Black }));
         c.Children.Add(pane);
         paneT.X = right ? -24 : 24;
 
