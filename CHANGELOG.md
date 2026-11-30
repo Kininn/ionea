@@ -3,6 +3,8 @@
 Newest first. Settings > About and updates shows this file from the update source.
 
 ## Not released yet
+- While a game plays inside Ionea, the Home screen behind it rests: its animations pause, and behind a game Ionea runs itself it isn't drawn at all. A click in a game that brought Ionea's window to the front no longer rebuilt the Home screen behind the game or played the back-home sound. Those rebuilds made Ionea slower and bigger the longer it stayed open.
+- Focus rings, glows and spinners stop once they leave the screen, instead of running on unseen.
 - Ionea uses much less of the computer while it sits on a screen: about a quarter of the processor time it used before on the Home screen, and about a fifth with Settings open. The running light around the selected item no longer rebuilds itself on every frame, and the glows, running lights and pulses are drawn at most 60 times a second instead of at the monitor's full rate (moves and fades keep the full rate).
 - Scrolling the Home row makes far less garbage for the memory clean-up to sweep, so fast scrolling stutters less.
 - The shadows under cards, menus and lists are no longer recomputed whenever something inside them changes.

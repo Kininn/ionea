@@ -152,6 +152,7 @@ public sealed class MainWindow : Window
         Activated += (s, e) => UpdateLoops();
         Deactivated += (s, e) => UpdateLoops();
         StateChanged += (s, e) => UpdateLoops();
+        StackChanged += UpdateLoops;   // a game came to the front or left it
         SourceInitialized += (s, e) => { Hwnd = new WindowInteropHelper(this).Handle; HookDevices(); Devs.Start(); Input.Start(); if (!Devs.TestOnly) Input.Hid.Start(Hwnd); };
         Loaded += (s, e) =>
         {
@@ -239,11 +240,18 @@ public sealed class MainWindow : Window
     // once it has faded in (Sleep.cs). Minimized, or a game open, they pause at once as before (nothing seen).
     public SleepLayer Sleep { get; private set; }
 
+    // A game playing in the launcher (a hosted core's picture, or an emulator's window fitted into ours) covers
+    // home: its loops pause as when the launcher is behind another window (test runs too), and under a hosted
+    // core's picture home isn't drawn at all. WPF draws covered content all the same, so a still home under a
+    // game still cost a redraw with every game frame. The Home menu over the game brings its loops back.
     public void UpdateLoops()
     {
-        bool show = !string.IsNullOrEmpty(Opt.Script) || Launch?.Busy == true
-            || (IsActive && WindowState != WindowState.Minimized);
-        if (!show && Sleep != null && WindowState != WindowState.Minimized && GameMenu?.Game == null) { Sleep.Set(true); return; }
+        bool busy = Launch?.Busy == true;
+        bool gameFront = TopScreen is CoreScreen or EmbedScreen;
+        bool show = busy || (!gameFront && (!string.IsNullOrEmpty(Opt.Script) || (IsActive && WindowState != WindowState.Minimized)));
+        var home = !busy && stack.Any(s => s is CoreScreen) ? Visibility.Hidden : Visibility.Visible;
+        if (ScreenLayer.Visibility != home) ScreenLayer.Visibility = home;
+        if (!show && !gameFront && Sleep != null && WindowState != WindowState.Minimized && GameMenu?.Game == null) { Sleep.Set(true); return; }
         Sleep?.Set(false);
         Anim.PauseLoops(!show);
     }

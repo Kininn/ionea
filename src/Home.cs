@@ -577,8 +577,11 @@ public sealed class HomeScreen : IScreen
     public static int CoverReads => coverReads;   // covers actually read (a read skipped because its tile went is not)
     public static int CoverCached => coverCache.Count;
 
+    public int Rebuilds { get; private set; }   // test scripts
+
     public void Rebuild(string selectId)
     {
+        Rebuilds++;
         rebuildWatch.Restart();
         string keep = selectId ?? (sel < tiles.Count ? tiles[sel].Game?.Id : null);
         bool reuse = PressLeftMs <= 0;   // a press's afterimage shows its tile's face: that one is not dressed as another game

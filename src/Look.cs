@@ -283,12 +283,12 @@ public static class Anim
         ((DependencyObject)o).SetValue(p, v);
     }
 
-    public static void Forever(IAnimatable o, DependencyProperty p, double from, double to, double ms, bool reverse = true, IEasingFunction ease = null, bool still = false)
+    public static void Forever(IAnimatable o, DependencyProperty p, double from, double to, double ms, bool reverse = true, IEasingFunction ease = null, bool still = false, FrameworkElement owner = null)
     {
         Loop(o, p, new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(ms))
         { AutoReverse = reverse, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease ?? InOut },
             // where it rests under Reduce effects: at its start when "still", else half way, a fading pulse at its end (gone)
-            TimeSpan.FromMilliseconds(still ? 0 : reverse ? ms / 2 : ms * 0.999), p == RotateTransform.AngleProperty);
+            TimeSpan.FromMilliseconds(still ? 0 : reverse ? ms / 2 : ms * 0.999), p == RotateTransform.AngleProperty, owner);
     }
 
     // Every never-ending animation (ring runner, breathing glows, start-screen pulse, spinner) runs through
@@ -300,19 +300,57 @@ public static class Anim
     static readonly List<LoopRef> loops = new();
     static bool loopsPaused;
 
-    public static void Loop(IAnimatable o, DependencyProperty p, AnimationTimeline a, TimeSpan? rest = null, bool busy = false)
+    // A loop ends when its owner (the animated element itself, or the element given) leaves the screen, and starts
+    // again if it comes back. WPF keeps a running clock alive and ticking after its element is thrown away, so a
+    // loop on a rebuilt tile, badge, ring or spinner otherwise ran on for the rest of the session: each one more
+    // work every frame, and the launcher grew slower and bigger the longer it was open.
+    public static AnimationClock Loop(IAnimatable o, DependencyProperty p, AnimationTimeline a, TimeSpan? rest = null, bool busy = false, FrameworkElement owner = null)
     {
         // Ambient loops (glows, running lights, pulses, the spinner) are drawn at most 60 times a second: left
         // alone, WPF redraws at the monitor's rate (165 Hz on a fast monitor), which on a still screen cost about twice the
         // CPU for no visible gain. Moves and fades (To, FromTo) keep the full rate.
         if (Timeline.GetDesiredFrameRate(a) == null) Timeline.SetDesiredFrameRate(a, AmbientFps);
+        var clock = StartLoop(o, p, a, rest, busy);
+        owner ??= o as FrameworkElement;
+        if (owner != null)
+        {
+            var c = clock;
+            owner.Unloaded += (_, _) => { if (c != null) { EndLoop(c); c = null; } };
+            owner.Loaded += (_, _) => { if (c == null) c = StartLoop(o, p, a, rest, busy); };
+        }
+        return clock;
+    }
+
+    static AnimationClock StartLoop(IAnimatable o, DependencyProperty p, AnimationTimeline a, TimeSpan? rest, bool busy)
+    {
         var clock = a.CreateClock();
         o.ApplyAnimationClock(p, clock);   // same SnapshotAndReplace as BeginAnimation; BeginAnimation(p, null) still stops it
         if (loops.Count > 256) loops.RemoveAll(w => !w.Clock.TryGetTarget(out _));
         var l = new LoopRef(new WeakReference<AnimationClock>(clock), rest, busy);
         loops.Add(l);
         if (loopsPaused || Reduced) Apply(l, clock);
+        return clock;
     }
+
+    // Stops a loop for good and takes it off its property (BeginAnimation(p, null) alone leaves the clock ticking).
+    public static void EndLoop(AnimationClock c)
+    {
+        if (c == null) return;
+        loops.RemoveAll(l => !l.Clock.TryGetTarget(out var x) || x == c);
+        var ctl = c.Controller;
+        if (ctl == null) return;
+        try { ctl.Stop(); ctl.Remove(); } catch (InvalidOperationException) { /* already ended */ }
+    }
+
+    // Test scripts: loops alive now (after a full collection) and how many of them run.
+    public static (int live, int running) LoopsForTest()
+    {
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        loops.RemoveAll(w => !w.Clock.TryGetTarget(out var c) || c.CurrentState == ClockState.Stopped);
+        int run = loops.Count(l => l.Clock.TryGetTarget(out var c) && c.CurrentState != ClockState.Stopped && !c.IsPaused);
+        return (loops.Count, run);
+    }
+    public static bool LoopsPaused => loopsPaused;
 
     static void Apply(LoopRef l, AnimationClock c)
     {
@@ -841,8 +879,8 @@ public static class Art
             var pen = new Pen(ink, w) { DashStyle = style, DashCap = PenLineCap.Round };
             var p = new RunnerLine(path, pen) { Opacity = a / 255.0, IsHitTestVisible = false };
             // Dash offset is in stroke widths; the head sits at (dash - offset), so lowering it moves clockwise.
-            Anim.Loop(style, DashStyle.OffsetProperty, new DoubleAnimation(dash / w, (dash - len) / w, TimeSpan.FromMilliseconds(lapMs))
-                { RepeatBehavior = RepeatBehavior.Forever }, TimeSpan.Zero);
+            p.Clock = Anim.Loop(style, DashStyle.OffsetProperty, new DoubleAnimation(dash / w, (dash - len) / w, TimeSpan.FromMilliseconds(lapMs))
+                { RepeatBehavior = RepeatBehavior.Forever }, TimeSpan.Zero, owner: p);
             parent.Children.Add(Anim.Effect(p));
         }
     }
@@ -852,9 +890,10 @@ public static class Art
     {
         readonly Geometry path;
         public readonly Pen Pen;
+        public AnimationClock Clock;
         public RunnerLine(Geometry path, Pen pen) { this.path = path; Pen = pen; }
         protected override void OnRender(DrawingContext dc) => dc.DrawGeometry(null, Pen, path);
-        public void Stop() => Pen.DashStyle.BeginAnimation(DashStyle.OffsetProperty, null);
+        public void Stop() { Anim.EndLoop(Clock); Clock = null; }
     }
 
     // The running light on any focused rounded box (menu rows, the Settings rail, the hold menu, buttons):

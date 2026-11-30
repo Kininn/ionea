@@ -574,6 +574,15 @@ public sealed class TestScript
                 case "soundkind": { var q = arg.Split(' '); w.Settings.Sound.SetKind(q[0], int.Parse(q[1])); w.Settings.Save(); break; }
                 case "soundtheme": w.Settings.Sound.Theme = arg; w.Settings.Save(); Sounds.Preload(); next = 200; break;
                 case "reduce": w.Settings.Sound.ReduceEffects = arg == "on"; w.Settings.Save(); Anim.SetReduced(arg == "on"); break;
+                case "activated": w.Launch.ActivatedForTest(); break;   // as if the window had just come to the front (a click on it, Alt+Tab back)
+                case "loops":   // loops <note>: never-ending animations alive and running (a growing count is a leak)
+                {
+                    var (live, run) = Anim.LoopsForTest();
+                    Log.Write($"SCRIPT loops {arg}: {live} alive, {run} running, paused {(Anim.LoopsPaused ? "yes" : "no")}");
+                    break;
+                }
+                case "rebuildmark": rebuildMark = w.Home?.Rebuilds ?? 0; break;   // then "expect rebuilt no"
+                case "loopmark": loopMark = Anim.LoopsForTest().live; break;   // then "expect loopsgrown no"
                 case "soundmark": lock (Sounds.Played) Sounds.Played.Clear(); break;
                 case "order": w.Settings.Order = arg; w.Settings.Save(); w.Home?.Rebuild(null); next = 300; break;
                 case "infolder":   // infolder <game>|<folder> (no folder: back on the home row)
@@ -959,6 +968,7 @@ public sealed class TestScript
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 
     string lastQuiet = "";
+    int loopMark, rebuildMark;
     void Fail(string s) { fails++; Log.Write("SCRIPT FAIL " + s); }
     string picked = "none";
     Emulator EmuNamed(string name) => w.Emus.Data.Emulators.FirstOrDefault(e => e.Name == name) ?? throw new InvalidOperationException("no emulator " + name);
@@ -1095,6 +1105,10 @@ public sealed class TestScript
             "paused" => w.GameMenu.Paused ? "yes" : "no",
             "runbadge" => w.Home?.RunningBadge ?? "none",   // <game>|Paused or Playing, or none
             "ingame" => w.GameMenu.Game?.Name ?? "none",
+            "rebuilt" => (w.Home?.Rebuilds ?? 0) > rebuildMark ? "yes" : "no",
+            "loopspaused" => Anim.LoopsPaused ? "yes" : "no",
+            "homelayer" => w.ScreenLayer.Visibility == Visibility.Visible ? "shown" : "hidden",
+            "loopsgrown" => Anim.LoopsForTest().live is int n && n > loopMark ? $"yes ({loopMark} to {n})" : "no",
             // native ports: <game>|ask / emulator / <port name>; <game>|ok or the reason
             "playwith" => w.Lib.Data.Games.FirstOrDefault(g => g.Name == want.Split('|')[0]) is Game pwg
                 ? pwg.Name + "|" + (Ports.MustAsk(w, pwg) ? "ask" : Ports.Native(w, pwg)?.Def.Name ?? "emulator") : "no game",

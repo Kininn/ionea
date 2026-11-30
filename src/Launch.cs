@@ -51,9 +51,13 @@ public sealed class LaunchFx
     // click hit nothing (or the next game along). The rebuild then waits until the press has played and
     // keeps the selection. It also runs when the closing screen leaves, instead of at some later click.
     bool returnPoll;
-    void ReturnRebuild()
+    public void ActivatedForTest() => ReturnRebuild(true);   // test scripts: as if the window had just come to the front
+    void ReturnRebuild() => ReturnRebuild(false);
+    void ReturnRebuild(bool test)
     {
-        if (!rebuildOnReturn || Busy || !w.IsActive) return;
+        // Not while the game still runs: a click that brings the window forward during play (after Alt+Tab, or on
+        // the game's picture) rebuilt home under the game and played the back-home sound.
+        if (!rebuildOnReturn || Busy || Running || !(w.IsActive || test)) return;
         var h = w.Home;
         bool pressing = (h != null && (h.PressLeftMs > 0 || h.Holding)) || w.AcceptHeld || ButtonDown();
         if (pressing)
@@ -440,7 +444,7 @@ public sealed class LaunchFx
         };
         var rot = new RotateTransform(0, d / 2, d / 2);
         arc.RenderTransform = rot;
-        Anim.Forever(rot, RotateTransform.AngleProperty, 0, 360, 1000, false);
+        Anim.Forever(rot, RotateTransform.AngleProperty, 0, 360, 1000, false, owner: arc);   // ends with the start / closing screen
         g.Children.Add(arc);
         return g;
     }
